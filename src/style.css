@@ -18,7 +18,8 @@ aside small { display: block; color: #a0a7b6; margin: 8px 4px; }
 .sidebar-tabs { display: flex; gap: 6px; }
 .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 nav { display: flex; overflow: auto; min-height: 38px; background: #191c22; }
-nav > button { border-radius: 0; margin-left: auto; }
+nav > button { border-radius: 0; }
+nav > button:nth-last-child(3) { margin-left: auto; }
 .tab { display: flex; flex-shrink: 0; border-right: 1px solid #14161a; }
 .tab button { background: transparent; white-space: nowrap; border-radius: 0; }
 .tab .close-tab { padding: 0 8px; color: #a3a9b8; }
@@ -161,3 +162,7 @@ footer select { padding: 2px; border: 0; background: transparent; }
 .ai-panel summary { cursor: pointer; }
 
 .ai-panel pre, .markdown-preview pre { font-family: var(--code-font-family); }
+
+.symlink-badge { margin-left: 5px; font-size: 11px; color: #a6c6e8; white-space: nowrap; }
+
+.ai-inline-status { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

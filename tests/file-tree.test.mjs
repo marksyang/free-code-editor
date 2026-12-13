@@ -63,7 +63,7 @@ test('React tree rendering exposes directory semantics and marks the active file
     .replaceAll("'./file-tree-model'", JSON.stringify(new URL('../src/file-tree-model.ts', import.meta.url).href));
   const { FileTree } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
   const html = renderToStaticMarkup(React.createElement(FileTree, {
-    root: '/Users/me/Projects', files: ['README.md', 'src/main.c'], directories: ['empty', 'src'], activePath: 'README.md', filter: '', english: true, open() {}, disabled: false,
+    root: '/Users/me/Projects', files: ['README.md', 'src/main.c'], directories: ['empty', 'src'], symlinks: [{ path: 'file-link', target: 'README.md', kind: 'file' }, { path: 'dir-link', target: 'src', kind: 'directory' }], activePath: 'README.md', filter: '', english: true, open() {}, disabled: false,
   }));
   assert.match(html, /role="tree"/);
   assert.match(html, /aria-label="Projects"/);
@@ -71,4 +71,20 @@ test('React tree rendering exposes directory semantics and marks the active file
   assert.match(html, /aria-label="empty"[^>]*aria-expanded="false"[^>]*data-kind="directory"/);
   assert.match(html, /aria-label="README.md"[^>]*aria-selected="true"/);
   assert(!html.includes('aria-label="main.c"'));
+  assert.match(html, /file-link → README.md/);
+  assert.match(html, /aria-label="dir-link"[^>]*aria-disabled="true"/);
+  assert.match(html, /Directory link/);
+});
+
+test('symlinks remain visible leaves, including broken, directory and outside targets', () => {
+  const links = [
+    { path: 'linked.txt', target: 'real.txt', kind: 'file' },
+    { path: 'folder-link', target: 'src', kind: 'directory' },
+    { path: 'broken', target: 'missing', kind: 'broken' },
+    { path: 'external', target: '/outside', kind: 'outside' },
+  ];
+  const tree = buildWorkspaceTree('/project', ['real.txt'], ['src'], links);
+  assert.equal(tree.children.length, 6);
+  for (const link of links) { const node = tree.children.find(node => node.path === link.path); assert.equal(node.kind, 'file'); assert.deepEqual(node.symlink, link); }
+  assert.deepEqual(paths(visibleTreeRows(filterWorkspaceTree(tree, 'folder-link'), () => true)), ['', 'folder-link']);
 });

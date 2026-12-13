@@ -6,6 +6,8 @@ use tauri::Manager;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     #[serde(default)]
+    pub inline_completion: bool,
+    #[serde(default)]
     pub chat_only: bool,
     pub endpoint: String,
     pub model: String,
@@ -15,6 +17,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             chat_only: false,
+            inline_completion: false,
             endpoint: "http://localhost:11434/v1".into(),
             model: String::new(),
             command_timeout_seconds: 120,
@@ -106,6 +109,15 @@ mod tests {
             s.endpoint = endpoint.into();
             assert!(s.validate().is_err(), "{endpoint}");
         }
+        let legacy: Settings = serde_json::from_str(r#"{"endpoint":"http://localhost:11434/v1","model":"test","commandTimeoutSeconds":120}"#).unwrap();
+        assert!(!legacy.inline_completion);
+        let mut enabled = legacy;
+        enabled.inline_completion = true;
+        assert!(
+            serde_json::from_value::<Settings>(serde_json::to_value(enabled).unwrap())
+                .unwrap()
+                .inline_completion
+        );
         assert!(serde_json::from_str::<Settings>(r#"{"endpoint":"http://localhost:11434/v1","model":"test","commandTimeoutSeconds":120,"apiKey":"secret"}"#).is_err());
     }
 }

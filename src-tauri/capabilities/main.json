@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Local editor window lifecycle and events",
   "windows": ["main"],
-  "permissions": ["core:event:default", "core:window:allow-destroy", "core:window:allow-inner-size", "core:window:allow-set-size"]
+  "permissions": ["core:event:default", "core:window:allow-destroy", "core:window:allow-inner-size", "core:window:allow-set-size", "dialog:default"]
 }

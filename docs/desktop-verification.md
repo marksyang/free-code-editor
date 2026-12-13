@@ -153,3 +153,17 @@ macOS Rust 46 項、Node 60 項通過（另 1 項 Make 測試略過）。服務�
 統一 AI 程序與終端機的 `CreateJobObjectW` 第一個參數為 `*const c_void`，空參數使用 `ptr::null()`，消除 `clashing_extern_declarations`，未停用任何警告。對照 [Microsoft Rust API 定義](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/System/JobObjects/fn.CreateJobObjectW.html)。
 
 本機擷取兩處共用的四個 extern 宣告，以 `rustc --emit=metadata -Dclashing_extern_declarations` 編譯通過；回填原本的 mutable pointer 宣告可重現衝突。格式與 all-targets Clippy 通過。本機沒有 Windows Rust target，完整 Windows 編譯及 Job Object 執行仍待 CI。
+
+### Linux Wayland 執行期依賴（2026-11-09）
+
+使用者回報 `libwayland-client.so.0` 缺失，動態連結器於程式進入點之前中止。`.deb` 增加明確的 `libwayland-client0` 依賴，README 加入既有 Ubuntu 安裝的修復方式。CI 新增乾淨 Ubuntu 24.04 容器安裝實際 `.deb`，檢查 `ldd` 無 `not found`、Wayland client 套件及 CJK 字型；使用打包產物驗證，避免建置主機上的開發套件掩蓋依賴缺漏。
+
+本機 macOS 僅能檢查 shell 語法與設定，沒有可用的 Linux Docker daemon／原生 Linux 產物；新容器檢查尚待 CI 執行。尚未確認使用者啟動的產物格式，不將 `.deb` 修正宣稱為 AppImage 已完成驗證。
+
+### AI 行內補全與 symlink（2026-11-10）
+
+已接入 Monaco 行內建議，沿用 AI 設定／憑證，預設關閉，僅傳送有界游標上下文；支援取消、過期版本／工作區檢查、IME、多游標／唯讀停用、LSP 優先、CRLF 與 UTF-8 邊界。前端 adapter 測試使用模擬 Monaco／IPC，原生測試使用程序型 SSE fixture，驗證無 tools、128 token 上限與 15 秒逾時參數；不等於真實模型的建議品質或 WebView Tab／Esc 操作已驗證。
+
+單層檔案列舉現在回傳 symlink 狀態，UI 顯示連結標記／目標；目錄連結不展開，外部／失效連結不可開啟。Unix 實檔測試驗證內部檔案、目錄、外部、失效、循環連結及透過檔案連結儲存仍保留連結；Node 測試涵蓋樹狀模型與 React 靜態渲染。Windows symlink 原生行為、三平台真實檔案樹互動仍待驗收。
+
+本機 Rust 61 項、Node 70 項通過，另 1 項 Make 測試略過。型別檢查、Vite、all-targets Clippy 與 macOS 打包通過。待目標環境確認：設定開關保存、真實模型、LSP 選單／Tab／Esc、中文 IME、快速切檔／取消後不插入舊建議、目錄與失效 symlink 的提示。

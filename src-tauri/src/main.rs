@@ -2,6 +2,7 @@
 
 mod ai;
 mod ai_credentials;
+mod ai_inline;
 mod ai_process;
 mod ai_runtime;
 mod ai_tools;
@@ -48,7 +49,24 @@ fn root(state: &Workspace) -> Result<PathBuf, String> {
 }
 
 #[derive(Serialize)]
+struct SymlinkInfo {
+    path: String,
+    target: String,
+    kind: String,
+}
+fn symlink_info(links: Vec<workspace::Symlink>) -> Vec<SymlinkInfo> {
+    links
+        .into_iter()
+        .map(|link| SymlinkInfo {
+            path: link.path,
+            target: link.target,
+            kind: link.kind,
+        })
+        .collect()
+}
+#[derive(Serialize)]
 struct WorkspaceInfo {
+    symlinks: Vec<SymlinkInfo>,
     root: String,
     files: Vec<String>,
     directories: Vec<String>,
@@ -89,6 +107,7 @@ async fn open_workspace(
         tauri::async_runtime::spawn_blocking(move || workspace::directory(&list_root, ""))
             .await
             .map_err(|e| e.to_string())??;
+    app.state::<Arc<ai_inline::Manager>>().stop_and_wait()?;
     app.state::<Arc<ai_runtime::Manager>>().stop_and_wait()?;
     let hub = hub.inner().clone();
     let active_root = directory.clone();
@@ -99,6 +118,7 @@ async fn open_workspace(
     *state.0.lock().map_err(|e| e.to_string())? = Some(directory.clone());
     Ok(WorkspaceInfo {
         root: directory.to_string_lossy().into_owned(),
+        symlinks: symlink_info(listing.symlinks),
         files: listing.files,
         directories: listing.directories,
         selected,
@@ -200,6 +220,7 @@ async fn list_workspace(state: State<'_, Workspace>) -> Result<WorkspaceInfo, St
         let listing = workspace::directory(&root, "")?;
         Ok(WorkspaceInfo {
             root: root.to_string_lossy().into_owned(),
+            symlinks: symlink_info(listing.symlinks),
             files: listing.files,
             directories: listing.directories,
             selected: None,
@@ -219,6 +240,7 @@ async fn list_directory(
         let listing = workspace::directory(&root, &path)?;
         Ok(WorkspaceInfo {
             root: root.to_string_lossy().into_owned(),
+            symlinks: symlink_info(listing.symlinks),
             files: listing.files,
             directories: listing.directories,
             selected: None,
@@ -323,12 +345,16 @@ async fn open_external(url: String) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Workspace::default())
         .manage(Arc::new(ai_runtime::Manager::default()))
+        .manage(Arc::new(ai_inline::Manager::default()))
         .manage(Arc::new(lsp::Hub::default()))
         .manage(SearchEpoch::default())
         .manage(Arc::new(terminal::Manager::default()))
         .invoke_handler(tauri::generate_handler![
+            ai_inline::ai_inline_complete,
+            ai_inline::ai_inline_cancel,
             ai_runtime::ai_start,
             ai_runtime::ai_stop,
             ai_runtime::ai_cancel,
@@ -383,6 +409,7 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                let _ = window.state::<Arc<ai_inline::Manager>>().stop_and_wait();
                 let _ = window.state::<Arc<ai_runtime::Manager>>().stop_and_wait();
                 window.state::<Arc<lsp::Hub>>().stop_all();
                 window.state::<Arc<terminal::Manager>>().stop(None);
@@ -392,6 +419,7 @@ fn main() {
         .expect("Unable to start editor")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                let _ = app.state::<Arc<ai_inline::Manager>>().stop_and_wait();
                 let _ = app.state::<Arc<ai_runtime::Manager>>().stop_and_wait();
                 app.state::<Arc<lsp::Hub>>().stop_all();
                 app.state::<Arc<terminal::Manager>>().stop(None);

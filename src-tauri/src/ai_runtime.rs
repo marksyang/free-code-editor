@@ -70,6 +70,25 @@ pub struct Manager {
     cancelled_starts: Mutex<VecDeque<String>>,
 }
 impl Manager {
+    pub(super) fn is_running(&self) -> bool {
+        self.active.lock().map_or(true, |active| active.is_some())
+    }
+    pub(super) fn credential(&self, endpoint: &str, cancel: &Arc<AtomicBool>) -> String {
+        let name = endpoint.trim_end_matches('/');
+        if let Ok(keys) = self.keys.lock() {
+            if let Some(key) = keys.get(name) {
+                return key.clone();
+            }
+        }
+        let key = ai_credentials::get_cancellable(endpoint, cancel).unwrap_or_default();
+        if cancel.load(Ordering::SeqCst) {
+            return String::new();
+        }
+        self.keys
+            .lock()
+            .map(|mut keys| keys.entry(name.into()).or_insert(key).clone())
+            .unwrap_or_default()
+    }
     pub fn stop(&self) {
         if let Ok(connections) = self.connections.lock() {
             for cancel in connections.iter() {
@@ -103,7 +122,7 @@ impl Manager {
         }
         Ok(())
     }
-    fn key(&self, endpoint: &str) -> String {
+    pub(super) fn key(&self, endpoint: &str) -> String {
         self.keys
             .lock()
             .ok()
@@ -377,6 +396,7 @@ pub fn ai_start(
     manager: State<'_, Arc<Manager>>,
     request: Start,
 ) -> Result<(), String> {
+    app.state::<Arc<crate::ai_inline::Manager>>().stop();
     let current = root(&state)?;
     if current.to_string_lossy() != request.workspace_root {
         return Err("Workspace changed".into());

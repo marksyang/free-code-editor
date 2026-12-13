@@ -45,6 +45,14 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked -- --test-threads=1
       - run: npm run bundle
       - run: node scripts/prepare-release-assets.mjs
+      - name: Verify Debian runtime on clean Ubuntu 24.04
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$PWD/release-assets,target=/packages,readonly" \
+            --mount "type=bind,source=$PWD/scripts/verify-linux-package.sh,target=/verify-linux-package.sh,readonly" \
+            ubuntu:24.04 bash /verify-linux-package.sh /packages
       - uses: actions/upload-artifact@v4
         with:
           name: free-code-editor-${{ runner.os }}

@@ -1,7 +1,11 @@
+import { AiInlineBridge } from './ai-inline';
+import type { AiSettings } from './ai-protocol';
+import type { Symlink } from './file-tree-model';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { loader } from '@monaco-editor/react';
 import { invoke } from '@tauri-apps/api/core';
+import { open as openNativeDialog } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { LogicalSize } from '@tauri-apps/api/dpi';
 import { monaco } from './monaco';
@@ -31,7 +35,7 @@ const shortcut = (value: string) => shortcutLabel(value, /Mac/i.test(navigator.p
 
 loader.config({ monaco });
 const loadTreeDirectory = (path: string) => invoke<WorkspaceInfo>('list_directory', { path });
-type WorkspaceInfo = { root: string; files: string[]; directories: string[]; selected: string | null };
+type WorkspaceInfo = { root: string; files: string[]; directories: string[]; symlinks?: Symlink[]; selected: string | null };
 type SearchMatch = { path: string; line: number; column: number; preview: string };
 type Pane = 'primary' | 'secondary';
 const newId = () => crypto.randomUUID();
@@ -41,8 +45,13 @@ function App() {
   const [indexedFiles, setIndexedFiles] = useState<string[]>([]);
   const [files, setFiles] = useState<string[]>([]);
   const [directories, setDirectories] = useState<string[]>([]);
+  const [symlinks, setSymlinks] = useState<Symlink[]>([]);
   const [rootInput, setRootInput] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
+  const [inlineEnabled, setInlineEnabled] = useState(false);
+  const [inlineStatus, setInlineStatus] = useState('');
+  const [inlineRevision, setInlineRevision] = useState(0);
+  const inlineBridge = useRef<AiInlineBridge | null>(null);
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
@@ -158,7 +167,7 @@ function App() {
   }
   async function refresh() {
     const info = await invoke<WorkspaceInfo>('list_workspace');
-    setFiles(info.files); setDirectories(info.directories ?? []);
+    setFiles(info.files); setDirectories(info.directories ?? []); setSymlinks(info.symlinks ?? []);
   }
   function focusTab(id: string, target: Pane = pane) {
     send({ type: 'focus', id, pane: target });
@@ -205,7 +214,7 @@ function App() {
         const info = await invoke<WorkspaceInfo>('open_workspace', { path: directory });
         path = location!.name;
         send({ type: 'restore', session: { ...current.current, root: info.root } });
-        setRootInput(info.root); setFiles(info.files); setDirectories(info.directories ?? []); recoveryEnabled.current = true;
+        setRootInput(info.root); setFiles(info.files); setDirectories(info.directories ?? []); setSymlinks(info.symlinks ?? []); recoveryEnabled.current = true;
       }
       if (saveAs || snapshot.original === null) await invoke('create_file', { path, content: snapshot.text, encoding });
       else await invoke('save_file', { path, original: snapshot.original, content: snapshot.text, encoding });
@@ -238,7 +247,7 @@ function App() {
     await run(async () => {
       const info = await invoke<WorkspaceInfo>('open_workspace', { path: path.trim() });
       send({ type: 'workspace', root: info.root });
-      setFiles(info.files); setDirectories(info.directories ?? []); setRootInput(info.root); setPane('primary');
+      setFiles(info.files); setDirectories(info.directories ?? []); setSymlinks(info.symlinks ?? []); setRootInput(info.root); setPane('primary');
       setSearchDirectory(''); setSearchQuery(''); setResults([]); setPathFilter('');
       recoveryEnabled.current = true;
       if (info.selected) {
@@ -274,10 +283,9 @@ function App() {
   }
   function showPalette(mode: 'files' | 'commands') { setTabMenu(null); setPaletteQuery(''); setPalette(mode); }
   async function promptWorkspace() {
-    const result = await ask({ title: label('開啟檔案或專案', 'Open file or workspace'), input: rootInput,
-      message: label('輸入檔案或資料夾的絕對路徑。', 'Enter the absolute path to a file or directory.'),
-      choices: [{ id: 'open', label: label('開啟', 'Open') }, { id: 'cancel', label: label('取消', 'Cancel') }] });
-    if (result.choice === 'open') await openWorkspace(result.value);
+    const selected = await openNativeDialog({ directory: true, multiple: false,
+      title: label('開啟專案資料夾', 'Open project folder'), defaultPath: rootInput || undefined });
+    if (typeof selected === 'string' && selected) await openWorkspace(selected);
   }
   async function showLspSettings() {
     try {
@@ -374,7 +382,7 @@ function App() {
         if (snapshot.root) {
           const info = await invoke<WorkspaceInfo>('open_workspace', { path: snapshot.root });
           if (cancelled) return;
-          setFiles(info.files); setDirectories(info.directories ?? []); setRootInput(info.root); snapshot.root = info.root;
+          setFiles(info.files); setDirectories(info.directories ?? []); setSymlinks(info.symlinks ?? []); setRootInput(info.root); snapshot.root = info.root;
           let conflicts = false;
           for (let i = 0; i < snapshot.tabs.length; i++) {
             const tab = snapshot.tabs[i];
@@ -493,14 +501,30 @@ function App() {
     }
   }, [state.tabs, state.root]);
 
+  useEffect(() => {
+    const bridge = new AiInlineBridge(monaco, invoke, setInlineStatus);
+    inlineBridge.current = bridge;
+    for (const target of ['primary', 'secondary'] as const) { const editor = editorRefs.current[target]; if (editor) bridge.attach(editor, () => current.current.tabs.find(tab => tab.id === (target === 'primary' ? current.current.active : current.current.secondary))?.path ?? ''); }
+    return () => { bridge.dispose(); inlineBridge.current = null; };
+  }, []);
+  useEffect(() => {
+    let live = true; let version = 0;
+    const load = () => { const request = ++version; inlineBridge.current?.configure(current.current.root, false); void invoke<AiSettings>('load_ai_settings').then(settings => {
+      if (live && request === version) { setInlineEnabled(settings.inlineCompletion ?? false); setInlineStatus(''); inlineBridge.current?.configure(current.current.root, false); setInlineRevision(value => value + 1); }
+    }).catch(error => { if (live && request === version) { setInlineEnabled(false); setInlineStatus(String(error)); } }); };
+    load(); window.addEventListener('ai-settings-changed', load);
+    return () => { live = false; window.removeEventListener('ai-settings-changed', load); };
+  }, []);
+  useEffect(() => { inlineBridge.current?.configure(state.root, inlineEnabled && ready && !working && !dialog && !palette && !comparison && !lspSettingsOpen); }, [state.root, inlineEnabled, inlineRevision, ready, working, dialog, palette, comparison, lspSettingsOpen]);
+
   function paneView(tab: Tab | undefined, target: Pane) {
     return <div className={`editor-pane ${pane === target ? 'focused' : ''}`} onMouseDown={() => setPane(target)}>
       {target === 'secondary' && <select aria-label={label('右側檔案', 'Right editor file')} value={state.secondary} onChange={e => focusTab(e.target.value, 'secondary')}>
         {state.tabs.map(t => <option key={t.id} value={t.id}>{t.path || label('未命名', 'Untitled')}{isDirty(t) ? ' ●' : ''}</option>)}
       </select>}
-      {tab ? <CodePane key={`${state.root}:${target}`} tab={tab} scope={state.root} minimap={state.minimap} readOnly={!ready || working || !!dialog || lspSettingsOpen || closing.current}
+      {tab ? <CodePane key={`${state.root}:${target}`} tab={tab} scope={state.root} minimap={state.minimap} inlineCompletion={inlineEnabled} readOnly={!ready || working || !!dialog || lspSettingsOpen || closing.current}
         change={(id, text) => send({ type: 'edit', id, text })}
-        focused={() => setPane(target)} mounted={editor => { editorRefs.current[target] = editor; if (editor) requestAnimationFrame(applyJump); }} />
+        focused={() => setPane(target)} mounted={editor => { editorRefs.current[target] = editor; if (editor) { inlineBridge.current?.attach(editor, () => current.current.tabs.find(tab => tab.id === (target === 'primary' ? current.current.active : current.current.secondary))?.path ?? ''); requestAnimationFrame(applyJump); } }} />
         : <div className="welcome"><h1>Free Code Editor</h1><p>{label('開啟專案，開始編輯。', 'Open a workspace to begin.')}</p><p>{shortcut('⌘O · ⌘P · ⌘⇧P')}</p></div>}
     </div>;
   }
@@ -511,7 +535,7 @@ function App() {
       <b>FREE CODE</b>
       <input aria-label={label('專案路徑', 'Workspace path')} placeholder={label('檔案或專案絕對路徑', 'Absolute file or workspace path')}
         value={rootInput} onChange={e => setRootInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void openWorkspace(); }} />
-      <button disabled={!ready || working} onClick={() => { void openWorkspace(); }}>{label('開啟', 'Open')}</button>
+      <button disabled={!ready || working} onClick={() => { rootInput.trim() ? void openWorkspace(rootInput) : void promptWorkspace(); }}>{label('開啟', 'Open')}</button>
       <button disabled={!ready || working} onClick={newFile}>{label('新增', 'New')}</button>
       <button disabled={working || !activeTab} onClick={() => { if (activeTab) void saveTab(activeTab.id); }}>{label('儲存', 'Save')}</button>
       <button disabled={!ready} onClick={() => showPalette('commands')}>{shortcut('⌘⇧P')}</button>
@@ -554,7 +578,7 @@ function App() {
           <h2 className="explorer-heading">{label('資料夾', 'FOLDERS')}</h2>
           <div className="explorer-filter"><input aria-label={label('篩選檔名', 'Filter files')} placeholder={label('篩選檔案與資料夾…', 'Filter files and folders…')}
             value={pathFilter} onChange={e => setPathFilter(e.target.value)} /></div>
-          <FileTree key={state.root} root={state.root} files={files} directories={directories} activePath={activeTab?.path ?? ''}
+          <FileTree key={state.root} root={state.root} files={files} directories={directories} symlinks={symlinks} activePath={activeTab?.path ?? ''}
             findInFolder={path => { setGitOpen(false); setSearchDirectory(path); setResults([]); setSearch(true); }} loadDirectory={loadTreeDirectory} filter={pathFilter} english={state.english} open={path => { void openFile(path); }} disabled={!ready || working} />
         </>}
       </aside>}
@@ -600,7 +624,7 @@ function App() {
     <footer><span role="status">{error || (!ready ? label('復原工作階段…', 'Restoring session…') : working ? label('處理中…', 'Working…') : activeTab?.path || label('就緒', 'Ready'))}</span>
       {activeTab && <select aria-label={label('檔案語言', 'File language')} value={activeTab.language ?? 'auto'} onChange={e => send({ type: 'language', id: activeTab.id, language: e.target.value === 'auto' ? null : e.target.value })}>
         <option value="auto">{label('自動', 'Auto')}: {languageForPath(activeTab.path)}</option>{languageIds.map(id => <option key={id}>{id}</option>)}
-      </select>}<span className="lsp-status" title={serviceStatus}>LSP: {serviceStatus}</span>{activeTab ? <select aria-label={label('檔案編碼（重新開啟）', 'File encoding (reopen)')} title={label('依所選編碼重新開啟；另存新檔可轉換編碼', 'Reopen with selected encoding; Save As converts encoding')} disabled={working} value={activeTab.encoding ?? 'utf8'} onChange={event => { void reopenEncoding(event.target.value as TextEncoding); }}>{encodingChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <span>UTF-8</span>}</footer>
+      </select>}<span className="ai-inline-status" title={inlineStatus}>{inlineEnabled ? inlineStatus || label('AI 行內補全已啟用', 'AI inline enabled') : label('AI 行內補全已停用', 'AI inline off')}</span>{activeTab ? <select aria-label={label('檔案編碼（重新開啟）', 'File encoding (reopen)')} title={label('依所選編碼重新開啟；另存新檔可轉換編碼', 'Reopen with selected encoding; Save As converts encoding')} disabled={working} value={activeTab.encoding ?? 'utf8'} onChange={event => { void reopenEncoding(event.target.value as TextEncoding); }}>{encodingChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <span>UTF-8</span>}<span className="lsp-status" title={serviceStatus}>LSP: {serviceStatus}</span></footer>
     </div>
     {tabMenu && <div ref={tabMenuRef} role="menu" className="folder-context-menu tab-context-menu" style={{ left: tabMenu.x, top: tabMenu.y }}>
       <button role="menuitem" onClick={() => { setCompareSource(tabMenu.id); setPaletteQuery(''); setPalette('compare'); setTabMenu(null); }}>{label('選擇檔案比較…', 'Compare with…')}</button>

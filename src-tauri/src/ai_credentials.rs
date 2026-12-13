@@ -12,11 +12,19 @@ fn identity(endpoint: &str) -> String {
 }
 #[cfg(not(windows))]
 fn output(command: Command, input: Vec<u8>) -> Result<String, String> {
+    output_cancellable(command, input, &Arc::new(AtomicBool::new(false)))
+}
+#[cfg(not(windows))]
+fn output_cancellable(
+    command: Command,
+    input: Vec<u8>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
     let mut bytes = Vec::new();
     let status = ai_process::run(
         command,
         input,
-        &Arc::new(AtomicBool::new(false)),
+        cancel,
         Duration::from_secs(30),
         32768,
         |part| {
@@ -182,3 +190,40 @@ mod windows {
 }
 #[cfg(windows)]
 pub use windows::{get, set};
+
+#[cfg(not(windows))]
+pub fn get_cancellable(endpoint: &str, cancel: &Arc<AtomicBool>) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    let command = {
+        let mut command = Command::new("/usr/bin/security");
+        command.args([
+            "find-generic-password",
+            "-s",
+            &identity(endpoint),
+            "-a",
+            "api-key",
+            "-w",
+        ]);
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let command = {
+        let mut command = Command::new("secret-tool");
+        command.args([
+            "lookup",
+            "application",
+            "dev.freecode.editor",
+            "endpoint",
+            &identity(endpoint),
+        ]);
+        command
+    };
+    output_cancellable(command, vec![], cancel)
+}
+#[cfg(windows)]
+pub fn get_cancellable(
+    endpoint: &str,
+    _: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<String, String> {
+    get(endpoint)
+}

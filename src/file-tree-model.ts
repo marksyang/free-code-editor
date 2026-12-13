@@ -1,4 +1,5 @@
-export type TreeFile = { kind: 'file'; name: string; path: string };
+export type Symlink = { path: string; target: string; kind: 'file' | 'directory' | 'outside' | 'broken' | 'other' };
+export type TreeFile = { kind: 'file'; name: string; path: string; symlink?: Symlink };
 export type TreeDirectory = { kind: 'directory'; name: string; path: string; children: TreeNode[] };
 export type TreeNode = TreeFile | TreeDirectory;
 export type TreeRow = { node: TreeNode; depth: number };
@@ -8,7 +9,7 @@ export function workspaceName(root: string): string {
   return normalized.split('/').pop() || '/';
 }
 
-export function buildWorkspaceTree(root: string, files: string[], directories: string[] = []): TreeDirectory {
+export function buildWorkspaceTree(root: string, files: string[], directories: string[] = [], symlinks: Symlink[] = []): TreeDirectory {
   const tree: TreeDirectory = { kind: 'directory', name: workspaceName(root), path: '', children: [] };
   const folders = new Map<string, TreeDirectory>([['', tree]]);
   const seen = new Set<string>();
@@ -33,6 +34,12 @@ export function buildWorkspaceTree(root: string, files: string[], directories: s
     seen.add(path);
     const parent = folder(parts.slice(0, -1));
     parent.children.push({ kind: 'file', name: parts.at(-1)!, path });
+  }
+  for (const symlink of symlinks) {
+    const parts = partsFor(symlink.path);
+    if (!parts.length || seen.has(symlink.path) || folders.has(symlink.path)) continue;
+    seen.add(symlink.path);
+    folder(parts.slice(0, -1)).children.push({ kind: 'file', name: parts.at(-1)!, path: symlink.path, symlink });
   }
   function sort(node: TreeDirectory) {
     node.children.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.name.localeCompare(b.name));

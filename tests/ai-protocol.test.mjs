@@ -6,7 +6,7 @@ try { const ts = await import('typescript'); const js = ts.transpileModule(readF
 catch (error) { if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error; }
 test('AI settings normalize URLs and preserve chat-only preference without secrets', { skip: !api }, () => {
  const value = api.validateSettings({ ...api.defaultAiSettings, endpoint: 'https://example.com/v1/', model: ' model ', chatOnly: true, apiKey: 'must-not-be-serialized' });
- assert.deepEqual(value, { endpoint: 'https://example.com/v1', model: 'model', commandTimeoutSeconds: 120, chatOnly: true });
+ assert.deepEqual(value, { endpoint: 'https://example.com/v1', model: 'model', commandTimeoutSeconds: 120, chatOnly: true, inlineCompletion: false });
  for (const endpoint of ['http://localhost:11434/v1', 'http://127.0.0.1:11434/v1', 'http://[::1]:11434/v1']) assert.equal(api.validateSettings({ ...api.defaultAiSettings, endpoint, model: 'test' }).model, 'test');
 });
 test('AI endpoint validation prevents remote HTTP and embedded credentials', { skip: !api }, () => {

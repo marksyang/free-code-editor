@@ -11,6 +11,31 @@ const root = resolve('dist');
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const markdown = ['# Preview', '', '| Name | Value |', '| --- | --- |', '| one | two |', '', '- [x] done', '', '<script>window.__xss = true</script>', '', '```js', 'const value = "<script>";', '```', ''].join('\n');
 const setup = `
+// Chrome's --virtual-time-budget can starve requestAnimationFrame; run rAF callbacks on timers instead.
+const nativeRaf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 0);
+window.cancelAnimationFrame = handle => clearTimeout(handle);
+// Under file://, runtime-created modulepreload links keep absolute "/assets/..." hrefs that resolve to the filesystem root; point them at the real dist folder.
+window.__assetBase = ${JSON.stringify(pathToFileURL(join(root)).href)};
+if (!window.__assetBase.endsWith('/')) window.__assetBase += '/';
+const headAppend = HTMLHeadElement.prototype.appendChild;
+HTMLHeadElement.prototype.appendChild = function (node) {
+  if (node instanceof HTMLLinkElement) {
+    const href = node.getAttribute('href');
+    if (href && href.startsWith('/assets/')) node.setAttribute('href', window.__assetBase + href.slice(1));
+  }
+  return headAppend.call(this, node);
+};
+// Under file:// Chrome blocks workers; the real app serves them from the Tauri asset protocol.
+// Stub workers so Monaco's worker error events do not surface as uncaught errors in this harness.
+window.Worker = class StubWorker {
+  constructor() { this.onmessage = null; this.onmessageerror = null; this.onerror = null; }
+  postMessage() {}
+  addEventListener() {}
+  removeEventListener() {}
+  terminate() {}
+  dispatchEvent() { return true; }
+};
 window.__smokeErrors = [];
 window.addEventListener('error', e => window.__smokeErrors.push(e.message));
 window.addEventListener('unhandledrejection', e => window.__smokeErrors.push(String(e.reason)));
@@ -27,6 +52,7 @@ window.__TAURI_INTERNALS__ = {
   transformCallback() { return ++callbackId; },
   invoke: async (command, args = {}) => {
     if (command === 'load_lsp_settings') return { enabled: false, servers: {} };
+    if (command === 'load_ai_settings') return { inlineCompletion: false };
     if (command === 'load_session') return { version: 1, root: '/fixture', tabs: [
       { id: 'markdown', path: 'README.md', text: buffers['README.md'], original: 'older version', language: null }
     ], active: 'markdown', secondary: '', split: false, preview: true, english: false, sidebar: true, width: 1280, height: 850 };

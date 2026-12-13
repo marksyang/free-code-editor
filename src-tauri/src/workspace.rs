@@ -212,7 +212,14 @@ pub fn save_encoded(
     atomic_write(&resolve(root, path)?, &bytes)
 }
 
+pub struct Symlink {
+    pub path: String,
+    pub target: String,
+    pub kind: String,
+}
+
 pub struct Listing {
+    pub symlinks: Vec<Symlink>,
     pub files: Vec<String>,
     pub directories: Vec<String>,
 }
@@ -237,6 +244,7 @@ fn ignored(entry: &fs::DirEntry) -> bool {
 pub fn directory(root: &Path, relative: &str) -> Result<Listing, String> {
     let directory = resolve(root, relative)?;
     let mut listing = Listing {
+        symlinks: Vec::new(),
         files: Vec::new(),
         directories: Vec::new(),
     };
@@ -247,6 +255,22 @@ pub fn directory(root: &Path, relative: &str) -> Result<Listing, String> {
         }
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         if kind.is_symlink() {
+            let path = relative_path(root, &entry.path())?;
+            let target = fs::read_link(entry.path())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let kind = match entry.path().canonicalize() {
+                Ok(target) if !target.starts_with(root) => "outside",
+                Ok(target) if target.is_file() => "file",
+                Ok(target) if target.is_dir() => "directory",
+                Ok(_) => "other",
+                Err(_) => "broken",
+            };
+            listing.symlinks.push(Symlink {
+                path,
+                target,
+                kind: kind.into(),
+            });
             continue;
         }
         let path = relative_path(root, &entry.path())?;
@@ -258,6 +282,7 @@ pub fn directory(root: &Path, relative: &str) -> Result<Listing, String> {
     }
     listing.files.sort();
     listing.directories.sort();
+    listing.symlinks.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(listing)
 }
 
@@ -298,6 +323,7 @@ fn walk(
 
 pub fn scan(root: &Path) -> Result<Listing, String> {
     let mut listing = Listing {
+        symlinks: Vec::new(),
         files: Vec::new(),
         directories: Vec::new(),
     };
@@ -640,6 +666,50 @@ mod tests {
             assert!(directory(&f.0, "escape").is_err());
             assert_eq!(directory(&f.0, "").unwrap().directories, vec!["src"]);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explorer_lists_symlinks_without_recursing_and_preserves_link_on_save() {
+        let f = Fixture::new();
+        let outside = Fixture::new();
+        fs::write(f.0.join("real.txt"), "original").unwrap();
+        fs::create_dir(f.0.join("folder")).unwrap();
+        fs::write(outside.0.join("private.txt"), "outside").unwrap();
+        for (target, name) in [
+            (std::path::PathBuf::from("real.txt"), "file-link"),
+            (std::path::PathBuf::from("folder"), "dir-link"),
+            (outside.0.join("private.txt"), "external-link"),
+            (std::path::PathBuf::from("missing"), "broken-link"),
+            (std::path::PathBuf::from("loop"), "loop"),
+        ] {
+            std::os::unix::fs::symlink(target, f.0.join(name)).unwrap();
+        }
+        let listing = directory(&f.0, "").unwrap();
+        assert_eq!(listing.symlinks.len(), 5);
+        let kind = |name: &str| {
+            listing
+                .symlinks
+                .iter()
+                .find(|link| link.path == name)
+                .unwrap()
+                .kind
+                .as_str()
+        };
+        assert_eq!(kind("file-link"), "file");
+        assert_eq!(kind("dir-link"), "directory");
+        assert_eq!(kind("external-link"), "outside");
+        assert_eq!(kind("broken-link"), "broken");
+        assert_eq!(kind("loop"), "broken");
+        assert_eq!(list(&f.0).unwrap(), vec!["real.txt"]);
+        assert!(read(&f.0, "external-link").is_err());
+        assert_eq!(read(&f.0, "file-link").unwrap(), "original");
+        save(&f.0, "file-link", "original", "updated").unwrap();
+        assert!(fs::symlink_metadata(f.0.join("file-link"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_to_string(f.0.join("real.txt")).unwrap(), "updated");
     }
 
     #[test]

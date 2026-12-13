@@ -9,7 +9,8 @@
       "deb": {
         "depends": [
           "fonts-noto-cjk",
-          "fontconfig"
+          "fontconfig",
+          "libwayland-client0"
         ]
       }
     }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ancestorDirectories, buildWorkspaceTree, filterWorkspaceTree, visibleTreeRows } from './file-tree-model';
-import type { TreeNode } from './file-tree-model';
+import type { TreeNode, Symlink } from './file-tree-model';
 
 export function ExplorerIcon({ kind, expanded = false }: { kind: 'file' | 'directory'; expanded?: boolean }) {
   return kind === 'directory'
@@ -13,13 +13,14 @@ export function ExplorerIcon({ kind, expanded = false }: { kind: 'file' | 'direc
     </svg>;
 }
 
-type DirectoryListing = { files: string[]; directories: string[] };
+type DirectoryListing = { files: string[]; directories: string[]; symlinks?: Symlink[] };
 type DirectoryState = { listing?: DirectoryListing; error?: string };
 
 type Props = {
   root: string;
   files: string[];
   directories: string[];
+  symlinks?: Symlink[];
   activePath: string;
   filter: string;
   english: boolean;
@@ -29,7 +30,7 @@ type Props = {
   loadDirectory?: (path: string) => Promise<DirectoryListing>;
 };
 
-export function FileTree({ root, files, directories, activePath, filter, english, open, disabled, loadDirectory, findInFolder }: Props) {
+export function FileTree({ root, files, directories, symlinks, activePath, filter, english, open, disabled, loadDirectory, findInFolder }: Props) {
   const [expanded, setExpanded] = useState(() => new Set(['']));
   const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
@@ -42,10 +43,10 @@ export function FileTree({ root, files, directories, activePath, filter, english
   useEffect(() => {
     generation.current++; pending.current.clear(); setLoaded({});
     return () => { generation.current++; };
-  }, [files, directories]);
+  }, [files, directories, symlinks]);
   const query = filter.trim().toLocaleLowerCase();
   const completeTree = useMemo(() => buildWorkspaceTree(root, [...files, ...Object.values(loaded).flatMap(value => value.listing?.files ?? [])],
-    [...directories, ...Object.values(loaded).flatMap(value => value.listing?.directories ?? [])]), [root, files, directories, loaded]);
+    [...directories, ...Object.values(loaded).flatMap(value => value.listing?.directories ?? [])], [...(symlinks ?? []), ...Object.values(loaded).flatMap(value => value.listing?.symlinks ?? [])]), [root, files, directories, symlinks, loaded]);
   const tree = useMemo(() => filterWorkspaceTree(completeTree, query), [completeTree, query]);
   const isExpanded = (path: string) => query ? !filterCollapsed.has(path) : expanded.has(path);
   const rows = visibleTreeRows(tree, isExpanded);
@@ -121,7 +122,7 @@ export function FileTree({ root, files, directories, activePath, filter, english
   function activate(node: TreeNode) {
     if (disabled) return;
     if (node.kind === 'directory') setOpen(node.path, !isExpanded(node.path));
-    else open(node.path);
+    else if (!node.symlink || node.symlink.kind === 'file') open(node.path);
   }
   function keyboard(event: KeyboardEvent<HTMLUListElement>) {
     if (disabled || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -155,11 +156,14 @@ export function FileTree({ root, files, directories, activePath, filter, english
 
   function render(node: TreeNode, depth: number) {
     const directory = node.kind === 'directory';
+    const link = node.kind === 'file' ? node.symlink : undefined;
+    const blocked = !!link && link.kind !== 'file';
+    const linkLabel = link && (english ? { file: 'File link', directory: 'Directory link (not expanded)', outside: 'Target outside workspace', broken: 'Unresolved target', other: 'Unsupported target' } : { file: '檔案連結', directory: '目錄連結（不展開）', outside: '目標在工作區外', broken: '目標無法解析', other: '不支援的目標' })[link.kind];
     const expanded = directory && isExpanded(node.path);
     const selected = !directory && node.path === activePath;
     return <li key={node.path} role="treeitem" aria-label={node.name} aria-level={depth + 1}
       aria-expanded={directory ? expanded : undefined} aria-selected={directory ? undefined : selected}
-      aria-disabled={disabled || undefined} data-path={node.path} data-kind={node.kind}
+      aria-disabled={disabled || blocked || undefined} data-path={node.path} data-kind={node.kind}
       tabIndex={focusPath === node.path ? 0 : -1} className={`tree-node${selected ? ' is-selected' : ''}`}
       ref={element => { if (element) elements.current.set(node.path, element); else elements.current.delete(node.path); }}
       onKeyDown={event => {
@@ -170,7 +174,7 @@ export function FileTree({ root, files, directories, activePath, filter, english
       }}
       onFocus={event => { if (event.target === event.currentTarget) setFocused(node.path); }}>
       <div className={`tree-row${depth === 0 ? ' tree-root' : ''}`} style={{ paddingLeft: 8 + depth * 16 }}
-        title={node.path ? `${root.replace(/\/$/, '')}/${node.path}` : root}
+        title={link ? `${node.path} → ${link.target} (${linkLabel})` : node.path ? `${root.replace(/\/$/, '')}/${node.path}` : root}
         onContextMenu={event => { if (directory && findInFolder && !disabled) {
           event.preventDefault(); event.stopPropagation(); showFolderMenu(node.path, event.clientX, event.clientY);
         } }}
@@ -179,7 +183,7 @@ export function FileTree({ root, files, directories, activePath, filter, english
           {directory && <svg viewBox="0 0 10 10"><path d="m3 1.5 4 3.5-4 3.5" /></svg>}
         </span>
         <ExplorerIcon kind={node.kind} expanded={expanded} />
-        <span className="tree-label">{node.name}</span>
+        <span className="tree-label">{node.name}</span>{link && <span className="symlink-badge" aria-label={linkLabel}>↗{blocked ? ` (${linkLabel})` : ''}</span>}
       </div>
       {directory && expanded && node.path && loadDirectory && !loaded[node.path] && !thisDirectoryExpanded(node.path) && <button onClick={() => setOpen(node.path, true)}>{english ? 'Load folder contents' : '載入資料夾內容'}</button>}
       {directory && expanded && node.path && loadDirectory && !loaded[node.path] && thisDirectoryExpanded(node.path) && <span className="explorer-empty" role="status">{english ? 'Loading…' : '載入中…'}</span>}

@@ -84,6 +84,7 @@ export function AiPanel({ root, close, snapshot, running, completed }: {
     await invoke('save_ai_settings', { settings: config });
     if (key) { await invoke('ai_set_key', { settings: config, key, remember }); setKey(''); }
     setHasKey(await invoke<boolean>('ai_has_key', { settings: config }));
+    window.dispatchEvent(new Event('ai-settings-changed'));
     return config;
   }
   async function action(work: () => Promise<void>) {
@@ -121,13 +122,15 @@ export function AiPanel({ root, close, snapshot, running, completed }: {
     <details><summary>模型與憑證設定</summary><form onSubmit={event => { event.preventDefault(); void action(async () => { await saveConfig(); setStatus('設定已保存'); }); }}>
       <fieldset disabled={!ready || saving || task}><legend>相容 API／Ollama</legend>
         <button type="button" onClick={() => { setSettings({ ...settings, endpoint: defaultAiSettings.endpoint }); setKey(''); setHasKey(false); }}>本機 Ollama</button>
+        <label><input type="checkbox" checked={settings.inlineCompletion ?? false} onChange={event => setSettings({ ...settings, inlineCompletion: event.target.checked })} />啟用 AI 行內補全</label>
+        <p>啟用並保存後，輸入停頓時會傳送游標前最多 8 KiB、後最多 4 KiB 的程式碼至所選服務。Alt+\ 手動觸發，Tab 接受、Esc 隱藏。可能產生 API 費用。</p>
         <label>API Base URL<input value={settings.endpoint} onChange={event => { setSettings({ ...settings, endpoint: event.target.value }); setHasKey(false); setKey(''); }} required /></label>
         <label><input type="checkbox" checked={settings.chatOnly ?? false} onChange={event => setSettings({ ...settings, chatOnly: event.target.checked })} />只聊天（模型不支援工具時使用）</label>
         <label>模型名稱<input value={settings.model} onChange={event => setSettings({ ...settings, model: event.target.value })} required /></label>
         <label>API Key（本機 Ollama 可留空）<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} /></label>
         <p>{hasKey ? '已有可用憑證；密鑰不會回傳介面。' : '尚未偵測到憑證。'}</p>
         <label><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />儲存至系統憑證庫（不勾選則僅本次程式執行有效）</label>
-        <button type="button" onClick={() => { void action(async () => { await invoke('ai_delete_key', { settings: validateSettings(settings) }); setHasKey(false); setStatus('憑證已刪除'); }); }}>刪除憑證</button>
+        <button type="button" onClick={() => { void action(async () => { await invoke('ai_delete_key', { settings: validateSettings(settings) }); setHasKey(false); window.dispatchEvent(new Event('ai-settings-changed')); setStatus('憑證已刪除'); }); }}>刪除憑證</button>
         <label>命令逾時（秒）<input type="number" min="1" max="3600" value={settings.commandTimeoutSeconds} onChange={event => setSettings({ ...settings, commandTimeoutSeconds: Number(event.target.value) })} required /></label>
         <button type="submit">保存設定</button><button type="button" onClick={() => { void action(async () => { const ticket = ++startTicket.current; const config = await saveConfig(); if (ticket !== startTicket.current || !mounted.current) throw new Error('已取消連線測試'); await invoke('ai_test_connection', { settings: config }); setStatus('串流連線測試成功'); }); }}>測試連線</button>
       </fieldset></form></details>
